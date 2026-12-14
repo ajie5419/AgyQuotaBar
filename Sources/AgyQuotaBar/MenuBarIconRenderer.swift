@@ -2,9 +2,22 @@ import AppKit
 import SwiftUI
 
 enum MenuBarIconRenderer {
-    /// Renders the menu bar icon as a crisp monochrome macOS template image
-    /// (pure white on dark menu bars, matching native system icons).
+    private struct CacheKey: Hashable {
+        let provider: QuotaProvider
+        let style: MenuBarIconStyle
+        let mode: MenuBarWindowMode
+        let p5: Int?
+        let p7: Int?
+        let b5: Int?
+        let b7: Int?
+    }
+
+    private static var lastKey: CacheKey?
+    private static var lastImage: NSImage?
+
+    /// Renders (or returns cached) monochrome macOS template image for the menu bar.
     static func render(
+        provider: QuotaProvider = .antigravity,
         style: MenuBarIconStyle,
         mode: MenuBarWindowMode,
         fiveHourFraction: Double?,
@@ -12,25 +25,58 @@ enum MenuBarIconRenderer {
         fiveHourPercent: Int?,
         weeklyPercent: Int?
     ) -> NSImage {
+        var effectiveMode = mode
+        if mode == .both {
+            let has5 = fiveHourFraction != nil || fiveHourPercent != nil
+            let has7 = weeklyFraction != nil || weeklyPercent != nil
+            if has7 && !has5 { effectiveMode = .weekly }
+            if has5 && !has7 { effectiveMode = .fiveHour }
+        }
+
+        // Quantize progress bars to 1% buckets for cache hits
+        let b5 = fiveHourFraction.map { Int(($0 * 100.0).rounded()) }
+        let b7 = weeklyFraction.map { Int(($0 * 100.0).rounded()) }
+        let key = CacheKey(
+            provider: provider,
+            style: style,
+            mode: effectiveMode,
+            p5: fiveHourPercent,
+            p7: weeklyPercent,
+            b5: b5,
+            b7: b7
+        )
+
+        if key == lastKey, let cached = lastImage {
+            return cached
+        }
+
+        let image: NSImage
         switch style {
         case .microBars:
-            return renderMicroBars(
-                mode: mode,
+            image = renderMicroBars(
+                provider: provider,
+                mode: effectiveMode,
                 fiveHourFraction: fiveHourFraction,
                 weeklyFraction: weeklyFraction
             )
         case .compactText:
-            return renderCompactText(
-                mode: mode,
+            image = renderCompactText(
+                provider: provider,
+                mode: effectiveMode,
                 fiveHourPercent: fiveHourPercent,
                 weeklyPercent: weeklyPercent
             )
         }
+
+        lastKey = key
+        lastImage = image
+        return image
     }
 
     // MARK: - Style 2: Micro Progress Bars
 
     private static func renderMicroBars(
+        provider: QuotaProvider,
         mode: MenuBarWindowMode,
         fiveHourFraction: Double?,
         weeklyFraction: Double?
@@ -42,7 +88,7 @@ enum MenuBarIconRenderer {
             let solid = NSColor.black.withAlphaComponent(1.0)
             let track = NSColor.black.withAlphaComponent(0.28)
 
-            drawAntigravityMark(in: NSRect(x: 1, y: 3.5, width: 11, height: 11), color: solid)
+            drawProviderMark(provider, in: NSRect(x: 1, y: 3.5, width: 11, height: 11), color: solid)
 
             let barX: CGFloat = 15
             let barW: CGFloat = 22
@@ -89,6 +135,7 @@ enum MenuBarIconRenderer {
     // MARK: - Style 3: Compact Stacked / Single Typography
 
     private static func renderCompactText(
+        provider: QuotaProvider,
         mode: MenuBarWindowMode,
         fiveHourPercent: Int?,
         weeklyPercent: Int?
@@ -117,14 +164,12 @@ enum MenuBarIconRenderer {
             let totalW = ceil(textX + keyW + 3 + valW + 1)
 
             let image = NSImage(size: NSSize(width: totalW, height: height), flipped: false) { _ in
-                drawAntigravityMark(in: NSRect(x: 1, y: 3.5, width: 10.5, height: 10.5), color: solid)
+                drawProviderMark(provider, in: NSRect(x: 1, y: 3.5, width: 10.5, height: 10.5), color: solid)
 
-                // Top row: 5h
                 ("5h" as NSString).draw(at: NSPoint(x: textX, y: 9.0), withAttributes: k5Attr)
                 let p5W = (p5Str as NSString).size(withAttributes: v5Attr).width
                 (p5Str as NSString).draw(at: NSPoint(x: totalW - 1 - p5W, y: 9.0), withAttributes: v5Attr)
 
-                // Bottom row: 7d
                 ("7d" as NSString).draw(at: NSPoint(x: textX, y: 0.2), withAttributes: k5Attr)
                 let p7W = (p7Str as NSString).size(withAttributes: v5Attr).width
                 (p7Str as NSString).draw(at: NSPoint(x: totalW - 1 - p7W, y: 0.2), withAttributes: v5Attr)
@@ -144,7 +189,7 @@ enum MenuBarIconRenderer {
             let totalW = ceil(textX + textSize.width + 1)
 
             let image = NSImage(size: NSSize(width: totalW, height: height), flipped: false) { _ in
-                drawAntigravityMark(in: NSRect(x: 1, y: 3.5, width: 10.5, height: 10.5), color: solid)
+                drawProviderMark(provider, in: NSRect(x: 1, y: 3.5, width: 10.5, height: 10.5), color: solid)
                 let y = (height - textSize.height) / 2.0
                 (text as NSString).draw(at: NSPoint(x: textX, y: y), withAttributes: attrs)
                 return true
@@ -155,6 +200,13 @@ enum MenuBarIconRenderer {
     }
 
     // MARK: - Drawing Primitives
+
+    private static func drawProviderMark(_ provider: QuotaProvider, in rect: NSRect, color: NSColor) {
+        switch provider {
+        case .antigravity: drawAntigravityMark(in: rect, color: color)
+        case .codex: drawCodexMark(in: rect, color: color)
+        }
+    }
 
     private static func drawAntigravityMark(in rect: NSRect, color: NSColor) {
         let x = rect.minX
@@ -187,6 +239,24 @@ enum MenuBarIconRenderer {
         path.close()
         color.setFill()
         path.fill()
+    }
+
+    private static func drawCodexMark(in rect: NSRect, color: NSColor) {
+        let x = rect.minX
+        let y = rect.minY
+        let w = rect.width
+        let h = rect.height
+        let path = NSBezierPath()
+        path.lineWidth = max(1.4, w * 0.15)
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: NSPoint(x: x + w * 0.10, y: y + h * 0.82))
+        path.line(to: NSPoint(x: x + w * 0.46, y: y + h * 0.50))
+        path.line(to: NSPoint(x: x + w * 0.10, y: y + h * 0.18))
+        path.move(to: NSPoint(x: x + w * 0.56, y: y + h * 0.14))
+        path.line(to: NSPoint(x: x + w * 0.94, y: y + h * 0.14))
+        color.setStroke()
+        path.stroke()
     }
 
     private static func drawBar(rect: NSRect, fraction: Double, fillColor: NSColor, trackColor: NSColor) {

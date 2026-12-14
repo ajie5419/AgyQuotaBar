@@ -24,6 +24,10 @@ swiftc -O -parse-as-library \
 
 chmod +x "$MACOS_DIR/$APP_NAME"
 
+# Bundle zero-token quota fetchers inside .app Resources
+cp "$ROOT_DIR/hooks/refresh-quota.py" "$RESOURCES_DIR/refresh-quota.py"
+cp "$ROOT_DIR/hooks/refresh-codex-quota.py" "$RESOURCES_DIR/refresh-codex-quota.py"
+
 # Generate AppIcon.icns
 ICONSET_DIR="$ROOT_DIR/build/AppIcon.iconset"
 rm -rf "$ICONSET_DIR"

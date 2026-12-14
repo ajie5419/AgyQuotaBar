@@ -121,16 +121,25 @@ struct QuotaWindowItem: Identifiable, Equatable {
         }
     }
 
+    private static let sameDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
+    private static let dateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+
     private static func formatResetTimestamp(_ date: Date, now: Date, includeDate: Bool) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
         let sameDay = Calendar.current.isDate(date, inSameDayAs: now)
-        if !includeDate && sameDay {
-            formatter.dateFormat = "HH:mm"
-        } else {
-            formatter.dateFormat = "M/d HH:mm"
-        }
-        return formatter.string(from: date)
+        return (!includeDate && sameDay)
+            ? sameDayFormatter.string(from: date)
+            : dateTimeFormatter.string(from: date)
     }
 }
 
